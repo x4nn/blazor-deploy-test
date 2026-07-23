@@ -1,0 +1,326 @@
+﻿@page "/"
+@inject IJSRuntime JS
+
+<PageTitle>Cohousing dashboard</PageTitle>
+
+<div class="page-shell">
+    <header class="hero-card">
+        <div class="hero-copy">
+            <p class="hero-kicker">Cohousing hulpmiddel</p>
+            <h1>Cohousing rekenmachine</h1>
+            <p class="hero-text">
+                Mark een dag voor Mama, Papa of jij, en bekijk daarna de maandtotalen en wat er aan het einde van de maand verschuldigd is.
+            </p>
+        </div>
+
+        <div class="hero-panel">
+            <p class="panel-label">Open als</p>
+            <div class="role-switcher" role="tablist">
+                @foreach (var role in Roles)
+                {
+                    <button class="role-button @(activeRole == role.Key ? "is-active" : "")"
+                            type="button"
+                            @onclick="() => SelectRole(role.Key)">
+                        @role.Value
+                    </button>
+                }
+            </div>
+            <p class="panel-status">Je bewerkt nu als @GetRoleLabel(activeRole).</p>
+        </div>
+    </header>
+
+    <main class="dashboard-grid">
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <p class="card-eyebrow">Kalender</p>
+                    <h2>Tik op dagen om verblijven te markeren</h2>
+                </div>
+                <label class="month-picker" for="month-select">
+                    <span>Maand</span>
+                    <select id="month-select" @bind="selectedMonthKey">
+                        @foreach (var month in MonthOptions)
+                        {
+                            <option value="@month.Key">@month.Value</option>
+                        }
+                    </select>
+                </label>
+            </div>
+
+            <div class="legend" aria-label="Legenda voor kalenderkleuren">
+                <span class="legend-item"><span class="legend-swatch legend-you"></span>Jij</span>
+                <span class="legend-item"><span class="legend-swatch legend-mom"></span>Mama</span>
+                <span class="legend-item"><span class="legend-swatch legend-dad"></span>Papa</span>
+            </div>
+
+            <div class="calendar-grid">
+                @foreach (var name in DayNames)
+                {
+                    <div class="calendar-day-name">@name</div>
+                }
+
+                @for (var index = 0; index < LeadingBlankDays; index++)
+                {
+                    <div class="calendar-day is-muted" aria-hidden="true"></div>
+                }
+
+                @for (var dayNumber = 1; dayNumber <= DaysInMonth; dayNumber++)
+                {
+                    var assignment = GetAssignment(dayNumber);
+                    var isToday = IsToday(dayNumber);
+                    var cssClass = "calendar-day";
+                    if (assignment != null) cssClass += $" is-{assignment}";
+                    if (isToday) cssClass += " is-today";
+
+                    <button class="@cssClass"
+                            type="button"
+                            @onclick="() => ToggleAssignment(dayNumber)">
+                        <span class="calendar-day-number">@dayNumber</span>
+                        <span class="calendar-day-label">@(assignment is null ? "Vrij" : GetRoleLabel(assignment))</span>
+                    </button>
+                }
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <p class="card-eyebrow">Berekeningen</p>
+                    <h2>Maandelijks overzicht</h2>
+                </div>
+            </div>
+
+            <div class="amount-form">
+                <label class="amount-field">
+                    <span>Wekelijks budget</span>
+                    <input type="number" min="0" step="1" @bind="weeklyBudget" />
+                </label>
+            </div>
+
+            <div class="summary-list">
+                <article class="summary-card">
+                    <p class="summary-title">Prijs per dag</p>
+                    <p class="summary-value">€@DailyRate.ToString("0.00")</p>
+                    <p class="summary-copy">@TotalPaidDays betaalde dag@(TotalPaidDays == 1 ? "" : "en") • €@weeklyBudget per week</p>
+                </article>
+                <article class="summary-card">
+                    <p class="summary-title">Aandeel Mama</p>
+                    <p class="summary-value">€@MomShare.ToString("0.00")</p>
+                    <p class="summary-copy">@MomDays dag@(MomDays == 1 ? "" : "en") × €@DailyRate.ToString("0.00")</p>
+                </article>
+                <article class="summary-card">
+                    <p class="summary-title">Aandeel Papa</p>
+                    <p class="summary-value">€@DadShare.ToString("0.00")</p>
+                    <p class="summary-copy">@DadDays dag@(DadDays == 1 ? "" : "en") × €@DailyRate.ToString("0.00")</p>
+                </article>
+                <article class="summary-card">
+                    <p class="summary-title">Wekelijks budget</p>
+                    <p class="summary-value">€@weeklyBudget.ToString("0.00")</p>
+                    <p class="summary-copy">@FormatMonthLabel(selectedMonthKey) voor @FormatMonthLabel(selectedMonthKey)</p>
+                </article>
+            </div>
+        </section>
+
+        <section class="card history-card">
+            <div class="card-header">
+                <div>
+                    <p class="card-eyebrow">Geschiedenis</p>
+                    <h2>Recente maanden</h2>
+                </div>
+            </div>
+
+            <div class="history-list">
+                @foreach (var monthKey in HistoryMonths)
+                {
+                    var breakdown = GetBreakdown(monthKey);
+                    <article class="history-item">
+                        <div>
+                            <strong>@FormatMonthLabel(monthKey)</strong>
+                            <div class="history-meta">Mama: @breakdown.MomDays • Papa: @breakdown.DadDays • Jij: @breakdown.YouDays</div>
+                        </div>
+                        <div class="history-meta">Mama €@breakdown.MomShare.ToString("0.00") • Papa €@breakdown.DadShare.ToString("0.00")</div>
+                    </article>
+                }
+            </div>
+        </section>
+    </main>
+</div>
+
+@code {
+    private readonly Dictionary<string, string> Roles = new()
+    {
+        ["you"] = "Jij",
+        ["mom"] = "Mama",
+        ["dad"] = "Papa"
+    };
+
+    private string activeRole = "you";
+    private string selectedMonthKey = GetMonthKey(DateTime.Today);
+    private int weeklyBudget = 100;
+    private readonly Dictionary<string, Dictionary<int, string>> assignments = new();
+    private readonly string[] DayNames = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"];
+    private const int HistoryMonthCount = 4;
+    private const int WeeklyDays = 7;
+
+    private int DaysInMonth => DateTime.DaysInMonth(Year, Month);
+    private int LeadingBlankDays => ((int)FirstDayOfMonth.DayOfWeek + 6) % 7;
+    private int Year => int.Parse(selectedMonthKey.Split('-')[0]);
+    private int Month => int.Parse(selectedMonthKey.Split('-')[1]);
+    private DateTime FirstDayOfMonth => new(Year, Month, 1);
+    private double DailyRate => weeklyBudget > 0 ? weeklyBudget / (double)WeeklyDays : 0;
+    private int TotalPaidDays => GetCountsForMonth(selectedMonthKey).MomDays + GetCountsForMonth(selectedMonthKey).DadDays;
+    private int MomDays => GetCountsForMonth(selectedMonthKey).MomDays;
+    private int DadDays => GetCountsForMonth(selectedMonthKey).DadDays;
+    private double MomShare => MomDays * DailyRate;
+    private double DadShare => DadDays * DailyRate;
+    private IEnumerable<(string Key, string Value)> MonthOptions => GetMonthOptions();
+    private IEnumerable<string> HistoryMonths => GetHistoryMonths();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadStateAsync();
+    }
+
+    private async Task LoadStateAsync()
+    {
+        var saved = await JS.InvokeAsync<string?>("localStorage.getItem", "cohousing-blazor-state");
+        if (!string.IsNullOrWhiteSpace(saved))
+        {
+            try
+            {
+                var state = System.Text.Json.JsonSerializer.Deserialize<BlazorState>(saved);
+                if (state is not null)
+                {
+                    activeRole = state.ActiveRole;
+                    selectedMonthKey = state.SelectedMonthKey;
+                    weeklyBudget = state.WeeklyBudget;
+                    assignments.Clear();
+                    foreach (var entry in state.Assignments)
+                    {
+                        assignments[entry.Key] = entry.Value.ToDictionary(x => int.Parse(x.Key), x => x.Value);
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
+    private async Task SaveStateAsync()
+    {
+        var state = new BlazorState
+        {
+            ActiveRole = activeRole,
+            SelectedMonthKey = selectedMonthKey,
+            WeeklyBudget = weeklyBudget,
+            Assignments = assignments.ToDictionary(x => x.Key, x => x.Value.ToDictionary(y => y.Key.ToString(), y => y.Value))
+        };
+        var payload = System.Text.Json.JsonSerializer.Serialize(state);
+        await JS.InvokeVoidAsync("localStorage.setItem", "cohousing-blazor-state", payload);
+    }
+
+    private void SelectRole(string role)
+    {
+        activeRole = role;
+        _ = SaveStateAsync();
+        StateHasChanged();
+    }
+
+    private void ToggleAssignment(int dayNumber)
+    {
+        var monthAssignments = GetAssignmentsForMonth(selectedMonthKey);
+        var currentAssignment = monthAssignments.ContainsKey(dayNumber) ? monthAssignments[dayNumber] : null;
+
+        if (currentAssignment == activeRole)
+        {
+            monthAssignments.Remove(dayNumber);
+        }
+        else
+        {
+            monthAssignments[dayNumber] = activeRole;
+        }
+
+        _ = SaveStateAsync();
+        StateHasChanged();
+    }
+
+    private string? GetAssignment(int dayNumber)
+    {
+        return GetAssignmentsForMonth(selectedMonthKey).TryGetValue(dayNumber, out var assignment) ? assignment : null;
+    }
+
+    private Dictionary<int, string> GetAssignmentsForMonth(string monthKey)
+    {
+        if (!assignments.TryGetValue(monthKey, out var monthAssignments))
+        {
+            monthAssignments = new Dictionary<int, string>();
+            assignments[monthKey] = monthAssignments;
+        }
+        return monthAssignments;
+    }
+
+    private (int MomDays, int DadDays, int YouDays, double MomShare, double DadShare) GetBreakdown(string monthKey)
+    {
+        var counts = GetCountsForMonth(monthKey);
+        var daily = weeklyBudget > 0 ? weeklyBudget / (double)WeeklyDays : 0;
+        return (counts.MomDays, counts.DadDays, counts.YouDays, counts.MomDays * daily, counts.DadDays * daily);
+    }
+
+    private (int MomDays, int DadDays, int YouDays) GetCountsForMonth(string monthKey)
+    {
+        var monthAssignments = GetAssignmentsForMonth(monthKey);
+        var momDays = monthAssignments.Count(x => x.Value == "mom");
+        var dadDays = monthAssignments.Count(x => x.Value == "dad");
+        var youDays = monthAssignments.Count(x => x.Value == "you");
+        return (momDays, dadDays, youDays);
+    }
+
+    private string GetRoleLabel(string role)
+    {
+        return Roles.TryGetValue(role, out var label) ? label : role;
+    }
+
+    private IEnumerable<(string Key, string Value)> GetMonthOptions()
+    {
+        var options = new List<(string Key, string Value)>();
+        var start = DateTime.Today.AddMonths(-6);
+        for (var index = 0; index < 12; index++)
+        {
+            var month = start.AddMonths(index);
+            options.Add((GetMonthKey(month), FormatMonthLabel(GetMonthKey(month))));
+        }
+        return options;
+    }
+
+    private IEnumerable<string> GetHistoryMonths()
+    {
+        var list = new List<string>();
+        var month = DateTime.ParseExact(selectedMonthKey, "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+        for (var step = 1; step <= HistoryMonthCount; step++)
+        {
+            list.Add(GetMonthKey(month.AddMonths(-step)));
+        }
+        return list;
+    }
+
+    private static string GetMonthKey(DateTime date) => date.ToString("yyyy-MM");
+
+    private static string FormatMonthLabel(string monthKey)
+    {
+        var month = DateTime.ParseExact(monthKey, "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+        return month.ToString("MMMM yyyy", new System.Globalization.CultureInfo("nl-NL"));
+    }
+
+    private bool IsToday(int dayNumber)
+    {
+        var today = DateTime.Today;
+        return Year == today.Year && Month == today.Month && dayNumber == today.Day;
+    }
+
+    private class BlazorState
+    {
+        public string ActiveRole { get; set; } = "you";
+        public string SelectedMonthKey { get; set; } = GetMonthKey(DateTime.Today);
+        public int WeeklyBudget { get; set; } = 100;
+        public Dictionary<string, Dictionary<string, string>> Assignments { get; set; } = new();
+    }
+}
